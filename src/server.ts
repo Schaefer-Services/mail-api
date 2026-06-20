@@ -30,6 +30,7 @@
 import 'dotenv/config';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
+import formbody from '@fastify/formbody';
 import fastifyStatic from '@fastify/static';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +67,9 @@ const app = Fastify({
 
 // Cookies (for admin session)
 app.register(cookie, { secret: process.env.COOKIE_SECRET || 'change-me-in-prod' });
+
+// Form body parser (for HTML forms: /answer/:token, /admin/login, etc.)
+app.register(formbody);
 
 // Static files (admin assets if any)
 await app.register(fastifyStatic, {
