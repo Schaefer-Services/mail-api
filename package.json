@@ -17,6 +17,7 @@
     "@fastify/cookie": "^11.0.0",
     "@fastify/view": "^11.0.0",
     "eta": "^3.4.0",
+    "html-to-text": "^9.0.5",
     "imapflow": "^1.0.164",
     "mailparser": "^3.7.1",
     "pino": "^9.5.0",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.11",
+    "@types/html-to-text": "^9.0.4",
     "@types/mailparser": "^3.4.5",
     "@types/node": "^22.7.4",
     "tsx": "^4.19.1",

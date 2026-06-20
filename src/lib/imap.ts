@@ -5,6 +5,7 @@
  */
 import { ImapFlow, MailboxLockObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { convert as convertHtmlToText } from 'html-to-text';
 
 export interface ImapConfig {
   host: string;
@@ -149,6 +150,46 @@ export async function fetchMessage(
       headers[k] = String(v);
     }
 
+    // Body handling: HTML is primary, because senders put the full message
+    // content (formatting, links, tables, order details) in the HTML part
+    // while the text/plain part is often just a short fallback or a
+    // placeholder like "TEXT_FORMAT_BODY".
+    //
+    // Strategy:
+    //   1. If HTML exists, convert it to readable plain text → body.text
+    //      (text_source = 'html_converted'). body.html keeps the raw HTML.
+    //   2. If no HTML exists (pure text/plain mail), use the text part
+    //      verbatim → body.text (text_source = 'original'). body.html = null.
+    const rawText = parsed.text ?? '';
+    const rawHtml = typeof parsed.html === 'string' ? parsed.html : null;
+
+    let text: string;
+    let textSource: 'html_converted' | 'original';
+    if (rawHtml) {
+      try {
+        text = convertHtmlToText(rawHtml, {
+          wordwrap: 100,
+          selectors: [
+            { selector: 'img', format: 'skip' },
+            { selector: 'a', options: { hideLinkHrefIfSameAsText: true } },
+            { selector: 'style', format: 'skip' },
+            { selector: 'script', format: 'skip' },
+            { selector: 'head', format: 'skip' },
+          ],
+          preserveNewlines: true,
+          decodeEntities: true,
+        }).trim();
+        textSource = 'html_converted';
+      } catch {
+        // If conversion fails, fall back to the raw text/plain part if any
+        text = rawText;
+        textSource = 'original';
+      }
+    } else {
+      text = rawText;
+      textSource = 'original';
+    }
+
     return {
       uid,
       uidvalidity,
@@ -162,8 +203,9 @@ export async function fetchMessage(
       in_reply_to: parsed.inReplyTo ?? null,
       headers,
       body: {
-        text: parsed.text ?? '',
-        html: typeof parsed.html === 'string' ? parsed.html : null,
+        text,
+        text_source: textSource,
+        html: rawHtml,
       },
       attachments: (parsed.attachments || []).map(a => ({
         filename: a.filename ?? 'unnamed',
