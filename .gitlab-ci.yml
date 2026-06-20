@@ -1,0 +1,11 @@
+# =============================================================================
+# Auto-generated CI — uses universal master.yml template
+# =============================================================================
+# master.yml auto-detects ALL build systems in this repo (Node.js, Python,
+# Docker, iOS, ESP32, etc.) and runs them in parallel.
+# Also includes lint.yml for syntax checks on HTML/CSS/JS/Python/YAML/JSON/etc.
+# =============================================================================
+include:
+  - project: schaeferms/ci-templates
+    ref: main
+    file: /templates/master.yml
