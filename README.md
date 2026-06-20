@@ -1,314 +1,322 @@
 # Mail-API
 
-A strict HTTP API that lets an AI agent **read** and **move** emails from an
-IMAP mailbox. No delete, no send, no batch operations — by design.
+Strict HTTP API for letting an AI agent read **one** email at a time and move it to an `AI.*` folder. No delete, no send, no batch operations — by design.
 
-Public endpoint: **https://mail-api.schaefer.zone**
+**Live:** https://mail-api.schaefer.zone
 
 ---
 
-## How to use
+## Quick usage
 
-### 1. Quick start (read & file one email)
+### 1. Get the next eligible mail
 
 ```bash
-TOKEN="<your API token>"
+curl -H "Authorization: Bearer $TOKEN" \
+     https://mail-api.schaefer.zone/next
+```
 
-# Get the next eligible mail (oldest, ≥10h old, not yet blocked).
-# Returns the FULL mail: headers + body + attachments list.
-curl -s -H "Authorization: Bearer $TOKEN" \
-     https://mail-api.schaefer.zone/next | jq
+Returns the **full mail** (headers + body + attachment list) of the newest mail in `INBOX` that is older than 10 hours and not blocked. The mail gets **locked**.
 
-# If you already have a mail locked and call /next again,
-# you'll get 409 + the SAME mail back. /next never silently
-# advances — you must finish the current mail first.
+If a mail is already locked (from a previous call), returns `409 Conflict` with that same mail again. `/next` will not give you a new mail until you `/move` or `/skip` the current one.
 
-# Move the current mail into an AI.* subfolder.
-curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+### 2. Move the mail (releases the lock)
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"to":"AI.Aufbewahren.Kaeufe"}' \
      https://mail-api.schaefer.zone/move
-
-# Now /next will return the next mail.
 ```
 
-### 2. Endpoints (quick reference)
+Target must start with `AI.`. Only `AI.*` folders are valid destinations.
 
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| GET | `/` | none | Self-describing HTML guide (open in browser) |
-| GET | `/health` | none | Liveness check |
-| GET | `/next` | Bearer | Lock & fetch next eligible mail |
-| GET | `/current` | Bearer | Re-fetch currently locked mail |
-| GET | `/current/attachments/:index` | Bearer | Stream attachment (0-based index) |
-| POST | `/move` | Bearer | Move current mail, release lock |
-| POST | `/skip` | Bearer | Skip & block current mail (admin must release) |
-| GET | `/folders` | Bearer | List all AI.* subfolders |
-| POST | `/folders` | Bearer | Create new AI.* subfolder (max 30) |
-| POST | `/restructure-request` | Bearer | Request rename/merge/delete (admin approves) |
-| GET | `/audit` | Bearer | Audit log |
-| — | `/admin/*` | Cookie | Admin UI (browser) |
+### 3. Skip the mail (also releases the lock — but blocks the mail)
 
-### 3. Authentication
-
-Send the API token in the `Authorization` header:
-
-```
-Authorization: Bearer <API_TOKEN>
-```
-
-Without it, every protected endpoint returns `401 Unauthorized`.
-
-### 4. The single-lock model (read this carefully)
-
-```
-                  ┌────────────────────┐
-                  │  IDLE              │
-                  │  (no mail locked)  │
-                  └─────────┬──────────┘
-                            │ GET /next
-                            │ (creates lock)
-                            ▼
-                  ┌──────────────────────────┐
-                  │  CURRENT (locked)        │
-                  │                          │
-                  │  GET /next → 409 +       │
-                  │     same mail again      │  ← /next never advances
-                  │                          │     while a lock is active
-                  │  Only two exits:         │
-                  │   POST /move             │
-                  │   POST /skip             │
-                  └──────────┬───────────────┘
-                             │
-                             ▼
-                  ┌────────────────────┐
-                  │  IDLE              │
-                  └────────────────────┘
-```
-
-**Why?** So the agent can never "shop through" the inbox. It must finish
-each mail before getting the next one. If the agent crashes after `/next`
-without calling `/move` or `/skip`, the lock auto-releases after 5 minutes
-(configurable via `LOCK_TIMEOUT_MIN`).
-
-### 5. Skipping a mail
-
-Skip is a **strong** signal: the mail gets flagged (`\Flagged` in IMAP) and
-recorded in a `blocked_mails` table. It will **never** come back via `/next`
-until a human releases it in the admin UI.
-
-Use it when the agent cannot confidently decide what to do with a mail
-(e.g. unclear security context, sensitive personal content).
+Use when you cannot confidently classify the mail. The mail is **flagged and held** until released by a human in the admin UI. It will not reappear in `/next` until then.
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+curl -X POST -H "Authorization: Bearer $TOKEN" \
      -H "Content-Type: application/json" \
      -d '{
-       "reason": "Mail enthält Passwort-Reset-Link – kann nicht beurteilen ob Phishing.",
+       "reason": "Mail contains a password reset link — cannot judge if phishing.",
        "category": "uncertain_security",
        "confidence": 0.3
      }' \
      https://mail-api.schaefer.zone/skip
 ```
 
-`category` is one of:
-- `uncertain_security` — login attempts, password resets, ID uploads
-- `private_sensitive` — clearly personal correspondence the AI shouldn't touch
-- `needs_human` — anything else requiring human judgement
-- `spam_suspect` — looks like spam but not 100% sure
-- `other`
+Categories: `uncertain_security`, `private_sensitive`, `needs_human`, `spam_suspect`, `other`.
 
-### 6. Reading attachments
+### 4. Get the currently locked mail again
 
-`/next` returns metadata for every attachment but **not** the bytes. Stream
-them on demand:
+If you crashed or lost context:
 
 ```bash
-# Download the first attachment of the currently locked mail
-curl -s -H "Authorization: Bearer $TOKEN" \
-     https://mail-api.schaefer.zone/current/attachments/0 \
-     -o attachment.pdf
+curl -H "Authorization: Bearer $TOKEN" \
+     https://mail-api.schaefer.zone/current
 ```
 
-### 7. Listing and creating folders
+### 5. Download an attachment of the current mail
 
 ```bash
-# List all AI.* subfolders
-curl -s -H "Authorization: Bearer $TOKEN" \
-     https://mail-api.schaefer.zone/folders | jq
+# Index is 0-based, as listed in the "attachments" array of /next or /current
+curl -H "Authorization: Bearer $TOKEN" \
+     https://mail-api.schaefer.zone/current/attachments/0 \
+     -o invoice.pdf
+```
 
-# Create a new AI subfolder
-curl -s -X POST -H "Authorization: Bearer $TOKEN" \
-     -H "Content-Type: application/json" \
-     -d '{"name":"AI.Aufbewahren.Hosting"}' \
+### 6. List AI.* folders
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
      https://mail-api.schaefer.zone/folders
 ```
 
-Returns `400 max_subfolders_reached` if there are already 30 direct
-`AI.*` subfolders (configurable via `MAX_SUBFOLDERS`).
+### 7. Create a new AI.* subfolder
 
-### 8. Requesting folder restructure
-
-The agent cannot rename, merge, or delete folders directly. It submits a
-request that the admin must approve:
+Refused beyond 30 direct subfolders.
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"name":"AI.Aufbewahren.Newsletter"}' \
+     https://mail-api.schaefer.zone/folders
+```
+
+### 8. Request a folder restructure
+
+The agent cannot rename/merge/delete folders itself. It submits a request, a human approves it in the admin UI.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" \
      -H "Content-Type: application/json" \
      -d '{
        "action": "rename",
        "from": "AI.Aufbewahren.Kaeufe",
        "to":   "AI.Aufbewahren.Bestellungen",
-       "reason": "Besserer Standardbegriff"
+       "reason": "Better standard term"
      }' \
      https://mail-api.schaefer.zone/restructure-request
 ```
 
-`action` is one of `rename`, `merge`, `delete`. The admin sees it in the
-dashboard at `https://mail-api.schaefer.zone/admin/restructure` and can
-approve or reject.
+`action` can be `rename`, `merge`, or `delete`.
 
-### 9. Audit log
+### 9. Inspect the audit log
 
 ```bash
-# Last 200 entries
-curl -s -H "Authorization: Bearer $TOKEN" \
-     https://mail-api.schaefer.zone/audit | jq
-
-# Entries since a Unix timestamp
-curl -s -H "Authorization: Bearer $TOKEN" \
-     "https://mail-api.schaefer.zone/audit?since=$(date -d '1 hour ago' +%s)&limit=500" | jq
+curl -H "Authorization: Bearer $TOKEN" \
+     "https://mail-api.schaefer.zone/audit?limit=100"
 ```
 
-### 10. Admin UI
+Optional `since=<unix-seconds>` to filter by time.
 
-Open `https://mail-api.schaefer.zone/admin/login` in a browser. Login with
-the admin password (stored in `.env`). The UI lets you:
+### 10. Browse the self-describing landing page
 
-- See the currently locked mail and force-release the lock if needed
-- Review blocked mails: release / archive / delete
-- Approve or reject folder restructure requests
-- Browse the audit log
-- Edit runtime settings (`MIN_AGE_HOURS`, `MAX_SUBFOLDERS`, `LOCK_TIMEOUT_MIN`)
+Open https://mail-api.schaefer.zone/ in a browser. No auth required. Full HTML guide with examples, response schemas and error codes.
 
-### 11. Common status codes
+### Admin UI
 
-| Code | When | Body |
-|---|---|---|
-| 200 | Success | depends on endpoint |
-| 400 | Bad request body (validation failed, target not allowed, max subfolders reached) | `{ "error": "...", "message": "..." }` |
-| 401 | Missing or wrong Bearer token | `{ "error": "unauthorized" }` |
-| 404 | No eligible mail / no active lock / attachment not found | `{ "error": "..." }` |
-| 409 | Lock already active (when calling `/next`) or no lock (when calling `/move`/`/skip`) | `{ "error": "lock_active" or "no_active_lock", "mail": {...} }` |
+Open https://mail-api.schaefer.zone/admin/login and log in with the admin password. Lets you:
+
+- See the currently locked mail and force-release it if needed
+- Review and release / archive blocked mails
+- Approve or reject restructure requests
+- View the audit log
+- Change `MIN_AGE_HOURS`, `MAX_SUBFOLDERS`, `LOCK_TIMEOUT_MIN` at runtime
 
 ---
 
-## Project overview
+## Behavioural rules (the important stuff)
 
-### What this is
+| Rule | What it means |
+|---|---|
+| **Single lock** | At most one mail is locked at any time. `/next` returns `409` + the locked mail until you `/move` or `/skip` it. |
+| **Min-age filter** | Mails newer than `MIN_AGE_HOURS` (default 10) are not served. The human always sees fresh mail first. |
+| **Skip = Block** | Skipped mails are IMAP-flagged and held in SQLite. They do not reappear in `/next` until released in the admin UI. |
+| **Target whitelist** | `POST /move` only accepts targets starting with `AI.`. You cannot move mails back to `INBOX` or to `Sent`/`Drafts`/`Trash`. |
+| **Max 30 subfolders** | `POST /folders` refuses beyond 30 direct `AI.*` subfolders. |
+| **No destructive ops** | No DELETE, no SEND, no REPLY. Restructure (rename/merge/delete of folders) requires admin approval. |
+| **Auto-release** | If the agent crashes after `/next` without `/move` or `/skip`, the lock auto-releases after `LOCK_TIMEOUT_MIN` (default 5 min). |
+| **Full audit** | Every action is logged in SQLite: `read`, `move`, `skip`, `folder_create`, `restructure_request`, `lock_auto_release`, `admin_action`. |
 
-A self-hosted HTTP API that wraps an IMAP mailbox with strict operational
-rules. Built so an AI agent can autonomously triage an inbox without the
-risk of deleting, sending, or batch-processing anything.
+---
 
-### Tech stack
+## Response shapes
+
+### `GET /next` → `200 OK`
+
+```json
+{
+  "uid": 87951,
+  "uidvalidity": 1730000000,
+  "folder": "INBOX",
+  "from": { "name": "GitLab", "addr": "gitlab@mg.gitlab.com" },
+  "to":   [{ "name": null, "addr": "michael@schaefer.zone" }],
+  "cc":   [],
+  "subject": "SessionVault | Successful pipeline for main | 40e21436",
+  "date": "2026-06-20T09:37:00.000Z",
+  "message_id": "<...@gitlab.com>",
+  "in_reply_to": null,
+  "headers": { "...": "..." },
+  "body": {
+    "text": "Plain text body, MIME-decoded",
+    "html": "<html>...</html>"
+  },
+  "attachments": [
+    { "filename": "invoice.pdf", "mime": "application/pdf", "size": 124356, "content_id": null }
+  ],
+  "has_attachment": true,
+  "flags": [],
+  "locked_at": 1718880000,
+  "expires_at": 1718880300
+}
+```
+
+### `GET /next` → `409 Conflict` (lock already active)
+
+Same shape, wrapped:
+
+```json
+{
+  "error": "lock_active",
+  "message": "Eine Mail ist bereits gelockt. Rufe /current auf oder schließe sie mit /move oder /skip ab.",
+  "mail": { ... same as 200 ... }
+}
+```
+
+### `GET /next` → `404 Not Found`
+
+```json
+{ "error": "no_eligible_mail", "message": "Keine berechtigte Mail gefunden." }
+```
+
+### `POST /move` → `200 OK`
+
+```json
+{ "status": "moved", "uid": 87951, "from": "INBOX", "to": "AI.Aufbewahren.Kaeufe" }
+```
+
+### `POST /skip` → `200 OK`
+
+```json
+{ "status": "skipped", "uid": 87951, "blocked_until": "admin_release" }
+```
+
+---
+
+## Complete endpoint reference
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/` | none | Self-describing HTML guide |
+| GET | `/health` | none | Liveness check |
+| GET | `/next` | Bearer | Lock & fetch next eligible mail (≥10h old, not blocked) |
+| GET | `/current` | Bearer | Re-fetch currently locked mail |
+| GET | `/current/attachments/:index` | Bearer | Stream attachment (0-based index) |
+| POST | `/move` | Bearer | Move current mail to `AI.*` folder, release lock |
+| POST | `/skip` | Bearer | Skip & block current mail, release lock |
+| GET | `/folders` | Bearer | List all `AI.*` folders |
+| POST | `/folders` | Bearer | Create new `AI.*` subfolder (max 30) |
+| POST | `/restructure-request` | Bearer | Request rename/merge/delete (admin-approved) |
+| GET | `/audit` | Bearer | Audit log (`?limit=`, `?since=`) |
+| — | `/admin/*` | Cookie | Admin UI (dashboard, blocked, restructure, audit, settings) |
+
+---
+
+## Tech stack
 
 - **Runtime:** Node.js 22 LTS
-- **Language:** TypeScript 5 (strict)
+- **Language:** TypeScript 5
 - **HTTP:** Fastify 5
-- **IMAP:** imapflow (direct IMAP, persistent connection, no `himalaya` CLI)
-- **DB:** better-sqlite3 (state, locks, blocked mails, audit log)
+- **IMAP:** imapflow (direct IMAP, no `himalaya` CLI detour, IDLE-capable, persistent connection)
+- **DB:** better-sqlite3 (single-file SQLite at `data/state.db`)
 - **Validation:** zod
-- **Admin UI:** server-rendered HTML with HTMX (no SPA, no build step)
-- **Deployment:** systemd + nginx + Let's Encrypt
+- **Logging:** pino (to journald via systemd)
+- **Admin UI:** server-rendered HTML + HTMX (no SPA, no build step)
+- **Reverse proxy:** nginx with Let's Encrypt (certbot)
+- **Process manager:** systemd
 
-### Layout
+---
+
+## Project layout
 
 ```
 .
-├── .env.example                 # Template for secrets (real .env is gitignored)
-├── .gitignore                   # Excludes .env, node_modules, dist, data, CREDENTIALS.txt
-├── .gitlab-ci.yml               # CI include (existing)
+├── .env.example                 Template for environment variables
+├── .gitignore
+├── .gitlab-ci.yml               CI include (existing)
+├── README.md                    This file
 ├── package.json
 ├── tsconfig.json
-├── README.md                    # This file
 ├── docs/
-│   ├── API.md                   # Full deployment & operations guide
-│   ├── ai-mail-api.service      # systemd unit template
-│   └── nginx.conf               # nginx site template
+│   ├── API.md                   Full deployment & operations documentation
+│   ├── ai-mail-api.service      systemd unit template
+│   └── nginx.conf               nginx vhost template
+├── public/                      Static assets for admin UI (currently empty)
 └── src/
-    ├── server.ts                # Fastify bootstrap
-    ├── routes/
-    │   ├── root.ts              # Self-describing landing page (HTML)
-    │   ├── health.ts            # GET /health
-    │   ├── next.ts              # GET /next, /current, /current/attachments/:i
-    │   ├── move_skip.ts         # POST /move, /skip
-    │   └── folders_restructure_audit.ts
-    ├── admin/
-    │   └── routes.ts            # /admin/* (HTMX UI)
+    ├── server.ts                Entry point, Fastify bootstrap, hooks, bg job
+    ├── db/
+    │   ├── index.ts             better-sqlite3 init + schema apply
+    │   └── schema.sql           SQLite schema (5 tables)
     ├── lib/
-    │   ├── imap.ts              # imapflow wrapper, connection pool
-    │   ├── lock.ts              # Single-row lock management
-    │   ├── blocked.ts           # Blocked-mail registry
-    │   ├── audit.ts             # Audit logger
-    │   ├── auth.ts              # Bearer + cookie auth
-    │   └── settings.ts          # Runtime settings store
-    └── db/
-        ├── index.ts             # better-sqlite3 bootstrap
-        └── schema.sql           # Tables: current_lock, blocked_mails,
-                                 #        restructure_requests, audit_log, settings
+    │   ├── imap.ts              imapflow wrapper: pool, fetch, move, flag, list, create, restructure
+    │   ├── lock.ts              Single-row lock table, auto-release
+    │   ├── blocked.ts           Blocked mail registry (skip → block)
+    │   ├── audit.ts             Append-only audit logger
+    │   ├── auth.ts              Bearer token + admin session cookie
+    │   └── settings.ts          Runtime-overridable settings (MIN_AGE_HOURS etc.)
+    ├── routes/
+    │   ├── root.ts              GET /  (self-describing HTML landing page)
+    │   ├── health.ts            GET /health
+    │   ├── next.ts              GET /next, /current, /current/attachments/:index
+    │   ├── move_skip.ts         POST /move, POST /skip
+    │   └── folders_restructure_audit.ts   GET/POST /folders, POST /restructure-request, GET /audit
+    └── admin/
+        └── routes.ts            /admin/* (HTMX-based admin UI)
 ```
 
-### State
+---
 
-All state lives in a single SQLite file (`data/state.db`, gitignored).
-The mailserver itself is the source of truth for mail content; SQLite only
-holds:
-
-- `current_lock` — which mail is currently locked (single row, id=1)
-- `blocked_mails` — skipped mails awaiting admin release
-- `restructure_requests` — pending rename/merge/delete requests
-- `audit_log` — append-only action log
-- `settings` — runtime-overridable config
-
-### Guardrails (built-in safety)
-
-1. **Single-lock model** — only one mail active at a time
-2. **Min-age filter** — mails newer than `MIN_AGE_HOURS` are never served
-3. **Skip = Block** — skipped mails are held until admin release
-4. **Auto-release** — lock expires after `LOCK_TIMEOUT_MIN` (default 5)
-5. **Folder whitelist** — move targets must start with `AI.`
-6. **Max 30 subfolders** — `POST /folders` refuses beyond that
-7. **No destructive ops** — no DELETE, no SEND endpoints at all
-8. **Audit log** — every action recorded with timestamp + IP
-9. **Target whitelist** — `/move` accepts only `AI.*` targets, never Sent/Drafts/Trash
-
-### Deployment
-
-See `docs/API.md` for the full guide. TL;DR:
+## Local development
 
 ```bash
 cp .env.example .env
-# fill in real values
+# Fill in real values, then:
+
 npm install
-npm run build        # tsc + copies schema.sql into dist/
-sudo cp docs/ai-mail-api.service /etc/systemd/system/
-sudo systemctl enable --now ai-mail-api
-sudo cp docs/nginx.conf /etc/nginx/sites-available/mail-api.schaefer.zone
-sudo ln -s /etc/nginx/sites-available/mail-api.schaefer.zone /etc/nginx/sites-enabled/
-sudo certbot --nginx -d mail-api.schaefer.zone
+npm run dev    # tsx watch (auto-reload)
 ```
 
-### Development
+Server listens on `http://127.0.0.1:12700`.
+
+## Build & run
 
 ```bash
-npm install
-npm run dev          # tsx watch (hot reload on save)
+npm run build   # tsc + copy schema.sql to dist/
+npm start       # node dist/server.js
 ```
 
-Logs go to stdout (pino). In production, journald captures them:
-`journalctl -u ai-mail-api -f`.
+## Deployment (summary)
 
-### License
+Full instructions in [`docs/API.md`](docs/API.md). In short:
+
+1. Install Node.js 22, nginx, certbot, sqlite3
+2. Clone repo, `npm install`, `npm run build`
+3. Create `.env` from `.env.example` (set `API_TOKEN`, `ADMIN_PASSWORD`, IMAP creds)
+4. Install systemd unit from `docs/ai-mail-api.service`
+5. Install nginx vhost from `docs/nginx.conf`
+6. `certbot --nginx -d mail-api.your-domain.tld`
+7. `systemctl enable --now ai-mail-api`
+
+## Operations
+
+```bash
+systemctl status  ai-mail-api
+systemctl restart ai-mail-api
+journalctl -u ai-mail-api -f         # live logs
+sqlite3 data/state.db "SELECT * FROM audit_log ORDER BY ts DESC LIMIT 20;"
+```
+
+## License
 
 Private project of Michael Schäfer.
