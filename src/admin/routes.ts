@@ -8,6 +8,7 @@ import { audit, listAudit } from '../lib/audit.js';
 import { listBlocked, releaseBlocked, resolveBlocked } from '../lib/blocked.js';
 import { getCurrentLock, clearLock } from '../lib/lock.js';
 import { getSettings, updateSetting } from '../lib/settings.js';
+import { listPendingQuestions, answerQuestion } from '../lib/questions.js';
 import db from '../db/index.js';
 
 const SESSION_COOKIE = 'ai_mail_admin';
@@ -58,6 +59,7 @@ function renderShell(title: string, body: string): string {
 <nav>
   <span class="title">📬 Mail-API Admin</span>
   <a href="/admin/">Dashboard</a>
+  <a href="/admin/questions">Fragen</a>
   <a href="/admin/blocked">Blocked</a>
   <a href="/admin/restructure">Anträge</a>
   <a href="/admin/audit">Audit</a>
@@ -132,6 +134,7 @@ const adminPlugin: FastifyPluginAsync = async (app) => {
   app.get('/', async (_req, reply) => {
     const lock = getCurrentLock();
     const blocked = listBlocked(5);
+    const pendingQuestions = listPendingQuestions();
     const pendingReq = db.prepare("SELECT * FROM restructure_requests WHERE status='pending' ORDER BY created_at DESC LIMIT 5").all();
     const lockBlock = lock
       ? `<div class="card warn">
@@ -145,6 +148,13 @@ const adminPlugin: FastifyPluginAsync = async (app) => {
           </form>
         </div>`
       : `<div class="card ok"><h2>Kein aktiver Lock</h2><p>Agent kann <code>/next</code> aufrufen.</p></div>`;
+
+    const questionsBlock = pendingQuestions.length
+      ? `<div class="card warn"><h2>❓ Offene Rückfragen (${pendingQuestions.length})</h2>
+          <table><tr><th>UID</th><th>Frage</th><th>Subject</th><th>Seit</th></tr>
+          ${pendingQuestions.slice(0,5).map((q: any) => `<tr><td>${q.uid}</td><td>${escapeHtml((q.question||'').slice(0,80))}</td><td>${escapeHtml((q.subject||'').slice(0,60))}</td><td>${new Date(q.created_at*1000).toISOString().slice(0,19)}</td></tr>`).join('')}
+          </table><p style="margin-top:10px"><a class="btn" href="/admin/questions">Alle beantworten</a></p></div>`
+      : '<div class="card ok"><h2>Keine offenen Rückfragen</h2></div>';
 
     const blockedBlock = blocked.length
       ? `<div class="card"><h2>Blockierte Mails (letzte ${blocked.length})</h2>
@@ -160,7 +170,7 @@ const adminPlugin: FastifyPluginAsync = async (app) => {
           </table><p style="margin-top:10px"><a class="btn secondary" href="/admin/restructure">Alle anzeigen</a></p></div>`
       : '';
 
-    return reply.type('text/html').send(renderShell('Dashboard', lockBlock + blockedBlock + reqBlock));
+    return reply.type('text/html').send(renderShell('Dashboard', lockBlock + questionsBlock + blockedBlock + reqBlock));
   });
 
   // POST /admin/release-lock
@@ -171,6 +181,59 @@ const adminPlugin: FastifyPluginAsync = async (app) => {
       audit({ action: 'lock_auto_release', uid: lock.uid, folder: lock.folder, reason: 'admin_manual', client_ip: req.ip });
     }
     return reply.redirect('/admin/', 303);
+  });
+
+  // GET /admin/questions  (list all pending questions + bulk-answer form)
+  app.get('/questions', async (_req, reply) => {
+    const all = listPendingQuestions();
+    const body = `
+      <h1>Offene Rückfragen (${all.length})</h1>
+      <p class="muted">Der Agent hat zu diesen Mails eine Rückfrage gestellt. Beantworte sie hier
+      (mehrere gleichzeitig möglich – schreibe in jedes Textfeld eine Antwort und klicke unten auf
+      "Alle Antworten absenden"). Die jeweilige Mail wird danach bei /next wieder ausgeliefert,
+      gemeinsam mit deiner Antwort.</p>
+      ${all.length === 0 ? '<p>Keine offenen Rückfragen.</p>' : `
+      <form method="POST" action="/admin/questions/bulk">
+        ${all.map((q: any) => `
+          <div class="card" style="margin-bottom:12px">
+            <p><strong>Frage:</strong> ${escapeHtml(q.question)}</p>
+            <p class="muted">Gestellt: ${new Date(q.created_at*1000).toISOString().slice(0,19)}
+               · UID: ${q.uid}
+               · <a href="/answer/${q.question_id}" target="_blank">Einzel-Antwort-Seite</a></p>
+            ${q.subject ? `<p><strong>Betreff:</strong> ${escapeHtml(q.subject)}</p>` : ''}
+            ${q.from_addr ? `<p><strong>Von:</strong> ${escapeHtml(q.from_addr)}</p>` : ''}
+            <textarea name="answer_${q.question_id}" rows="3"
+                      placeholder="z.B. AI.Aufbewahren.Kaeufe – oder: ja, kenne ich – oder: Spam"
+                      style="margin-top:6px"></textarea>
+          </div>
+        `).join('')}
+        <button type="submit" style="margin-top:8px">Alle Antworten absenden</button>
+      </form>`}
+    `;
+    return reply.type('text/html').send(renderShell('Fragen', body));
+  });
+
+  // POST /admin/questions/bulk  (submit multiple answers at once)
+  app.post('/questions/bulk', async (req, reply) => {
+    const body = req.body as Record<string, string> || {};
+    let count = 0;
+    for (const [key, answer] of Object.entries(body)) {
+      if (!key.startsWith('answer_')) continue;
+      const question_id = key.slice('answer_'.length);
+      const trimmed = (answer || '').trim();
+      if (!trimmed) continue;
+      const updated = answerQuestion(question_id, trimmed);
+      if (updated) {
+        count++;
+        audit({
+          action: 'admin_action',
+          uid: updated.uid,
+          reason: `Question answered (bulk): "${updated.question.slice(0,60)}..." → "${trimmed.slice(0,60)}"`,
+          client_ip: req.ip,
+        });
+      }
+    }
+    return reply.redirect(`/admin/questions?answered=${count}`, 303);
   });
 
   // GET /admin/blocked

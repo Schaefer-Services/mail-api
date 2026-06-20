@@ -1,21 +1,19 @@
 /**
- * POST /move  +  POST /skip
+ * POST /move  (only move; skip is gone — use /ask instead)
+ *
+ * Historically there was a POST /skip that permanently blocked a mail.
+ * It was removed because the agent should always either move a mail or
+ * ask the user a question (POST /ask). There is no "skip without asking"
+ * anymore.
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getCurrentLock, clearLock } from '../lib/lock.js';
-import { moveUid, flagBlocked } from '../lib/imap.js';
-import { blockMail, getBlockedByUid } from '../lib/blocked.js';
+import { moveUid } from '../lib/imap.js';
 import { audit } from '../lib/audit.js';
 
 const MoveSchema = z.object({
   to: z.string().min(1).max(200),
-});
-
-const SkipSchema = z.object({
-  reason: z.string().min(3).max(2000),
-  category: z.enum(['uncertain_security', 'private_sensitive', 'needs_human', 'spam_suspect', 'other']),
-  confidence: z.number().min(0).max(1).optional(),
 });
 
 export default async function (app: FastifyInstance) {
@@ -57,49 +55,7 @@ export default async function (app: FastifyInstance) {
     return reply.send({ status: 'moved', uid: lock.uid, from: lock.folder, to });
   });
 
-  // POST /skip
-  app.post('/skip', async (req, reply) => {
-    const parsed = SkipSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'invalid_body', details: parsed.error.flatten() });
-    }
-    const { reason, category, confidence } = parsed.data;
-
-    const lock = getCurrentLock();
-    if (!lock) {
-      return reply.code(409).send({ error: 'no_active_lock' });
-    }
-
-    // Block in DB
-    blockMail({
-      uid: lock.uid,
-      uidvalidity: lock.uidvalidity,
-      folder: lock.folder,
-      subject: lock.subject,
-      from_addr: lock.from_addr,
-      reason,
-      category,
-      confidence: confidence ?? null,
-    });
-
-    // Set IMAP flag so it's also visible in mail client
-    try {
-      await flagBlocked(lock.folder, lock.uid);
-    } catch (e: any) {
-      // Not fatal; log it
-      req.log.warn({ err: e.message }, 'failed to set IMAP flag');
-    }
-
-    clearLock();
-    audit({
-      action: 'skip',
-      uid: lock.uid,
-      folder: lock.folder,
-      reason: `${category}: ${reason}`,
-      client_ip: req.ip,
-    });
-
-    return reply.send({ status: 'skipped', uid: lock.uid, blocked_until: 'admin_release' });
-  });
+  // POST /skip is intentionally NOT registered.
+  // Use POST /ask instead if you're uncertain about a mail.
 
 }

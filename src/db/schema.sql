@@ -48,6 +48,27 @@ CREATE TABLE IF NOT EXISTS restructure_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_restructure_status ON restructure_requests(status);
 
+-- Pending questions: when the agent is uncertain about a mail, it can post
+-- a question here. The mail is blocked (like skip) until the user answers.
+-- After answering, the mail is released and delivered again via /next,
+-- this time with the user_answer attached.
+CREATE TABLE IF NOT EXISTS pending_questions (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id   TEXT    NOT NULL UNIQUE,    -- UUID token for the answer URL
+  uid           INTEGER NOT NULL,
+  uidvalidity   INTEGER NOT NULL,
+  folder        TEXT    NOT NULL,
+  subject       TEXT,
+  from_addr     TEXT,
+  question      TEXT    NOT NULL,           -- the agent's question
+  status        TEXT    NOT NULL DEFAULT 'pending',  -- pending | answered | expired
+  answer        TEXT,                         -- user's free-text answer (null until answered)
+  created_at    INTEGER NOT NULL,
+  answered_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pq_status ON pending_questions(status);
+CREATE INDEX IF NOT EXISTS idx_pq_uid ON pending_questions(uidvalidity, uid);
+
 -- Audit log (append-only).
 CREATE TABLE IF NOT EXISTS audit_log (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,

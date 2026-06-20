@@ -40,6 +40,7 @@ import nextRoute from './routes/next.js';
 import moveSkipRoute from './routes/move_skip.js';
 import foldersRoute from './routes/folders_restructure_audit.js';
 import learnedRoute from './routes/learned.js';
+import askRoute from './routes/ask.js';
 import adminRoute from './admin/routes.js';
 
 import { requireApiToken } from './lib/auth.js';
@@ -74,10 +75,13 @@ await app.register(fastifyStatic, {
 });
 
 // Hook: Bearer token auth for all protected routes
+// Note: /answer/:id is PUBLIC (no auth) because the link comes from a
+// Pushover push and the user shouldn't have to log in.
 const PROTECTED_PREFIXES = [
-  '/next', '/current', '/move', '/skip', '/folders',
+  '/next', '/current', '/move', '/folders',
   '/restructure-request', '/audit',
   '/learned',
+  '/ask', '/pending-questions',
 ];
 app.addHook('onRequest', async (req, reply) => {
   for (const p of PROTECTED_PREFIXES) {
@@ -89,7 +93,7 @@ app.addHook('onRequest', async (req, reply) => {
   }
 });
 
-// Public routes
+// Public routes (no auth)
 await app.register(rootRoute);
 await app.register(healthRoute);
 
@@ -98,6 +102,7 @@ await app.register(nextRoute);
 await app.register(moveSkipRoute);
 await app.register(foldersRoute);
 await app.register(learnedRoute);
+await app.register(askRoute);  // /ask and /pending-questions are protected; /answer/:id is public
 
 // Admin UI
 await app.register(adminRoute, { prefix: '/admin' });
