@@ -89,10 +89,10 @@ API_TOKEN=<64-stelliger Token>
 ADMIN_PASSWORD=<starkes Passwort>
 
 # IMAP
-IMAP_HOST=server38.webgo24.de
+IMAP_HOST=<your-imap-host>
 IMAP_PORT=993
-IMAP_USER=web117p2
-IMAP_PASS=<mail-passwort>
+IMAP_USER=<your-imap-user>
+IMAP_PASS=<mail-password>
 
 # Defaults (overridable via Admin-UI)
 MIN_AGE_HOURS=10

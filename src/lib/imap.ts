@@ -17,11 +17,17 @@ let client: ImapFlow | null = null;
 let connecting: Promise<ImapFlow> | null = null;
 
 export function getImapConfig(): ImapConfig {
+  const host = process.env.IMAP_HOST;
+  const user = process.env.IMAP_USER;
+  const pass = process.env.IMAP_PASS;
+  if (!host || !user || !pass) {
+    throw new Error('IMAP_HOST, IMAP_USER and IMAP_PASS must be set in .env');
+  }
   return {
-    host: process.env.IMAP_HOST || 'server38.webgo24.de',
+    host,
     port: parseInt(process.env.IMAP_PORT || '993', 10),
-    user: process.env.IMAP_USER || 'web117p2',
-    pass: process.env.IMAP_PASS || '',
+    user,
+    pass,
   };
 }
 
