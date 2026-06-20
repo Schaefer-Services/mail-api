@@ -19,6 +19,7 @@ const DATA_DIR = process.env.LEARNED_DATA_DIR || resolve(__dirname, '../../data/
 const LEARNED_FILE = join(DATA_DIR, 'learned.jsonl');
 const SPAM_HOSTS_FILE = join(DATA_DIR, 'spam_link_hosts.json');
 const COUNTER_FILE = join(DATA_DIR, 'counter.json');
+const KNOWLEDGE_FILE = join(DATA_DIR, 'knowledge.md');
 
 export interface LearnedRule {
   sender_pattern: string;
@@ -199,4 +200,62 @@ export function incrementCounter(field: keyof Counter, by: number = 1): Counter 
   writeFileSync(tmpFile, JSON.stringify(current, null, 2), 'utf-8');
   renameSync(tmpFile, COUNTER_FILE);
   return current;
+}
+
+// === Knowledge base (free-text) ===
+// Markdown file with structured sections. Loaded by the agent at startup
+// to get contextual hints (e.g. "Michael is in Privatinsolvenz, Anwältin
+// is Christine Wesche @ insbw.de").
+
+export function getKnowledge(): string {
+  ensureDir();
+  if (!existsSync(KNOWLEDGE_FILE)) return '';
+  return readFileSync(KNOWLEDGE_FILE, 'utf-8');
+}
+
+export function setKnowledge(content: string): string {
+  ensureDir();
+  const tmpFile = KNOWLEDGE_FILE + '.tmp';
+  writeFileSync(tmpFile, content, 'utf-8');
+  renameSync(tmpFile, KNOWLEDGE_FILE);
+  return content;
+}
+
+export function appendKnowledge(section: string, content: string): string {
+  const current = getKnowledge();
+  // Append a new section. If the section already exists (by header), replace it.
+  const header = `## ${section}`;
+  const lines = current.split('\n');
+  const out: string[] = [];
+  let skipping = false;
+  let found = false;
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      if (skipping) skipping = false;
+      if (line === header) {
+        skipping = true;
+        found = true;
+        // Insert new section here
+        out.push(header);
+        out.push('');
+        out.push(content.trim());
+        out.push('');
+        continue;
+      }
+    }
+    if (!skipping) out.push(line);
+  }
+  if (!found) {
+    if (out.length && out[out.length - 1] !== '') out.push('');
+    out.push(header);
+    out.push('');
+    out.push(content.trim());
+    out.push('');
+  }
+  const result = out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  ensureDir();
+  const tmpFile = KNOWLEDGE_FILE + '.tmp';
+  writeFileSync(tmpFile, result, 'utf-8');
+  renameSync(tmpFile, KNOWLEDGE_FILE);
+  return result;
 }

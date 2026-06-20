@@ -19,6 +19,7 @@ import {
   listLearnedRules, addLearnedRule, deleteLearnedRule,
   listSpamLinkHosts, addSpamLinkHost, removeSpamLinkHost,
   getCounter, setCounter, incrementCounter,
+  getKnowledge, setKnowledge, appendKnowledge,
 } from '../lib/learned.js';
 import { audit } from '../lib/audit.js';
 
@@ -145,6 +146,48 @@ export default async function (app: FastifyInstance) {
     }
     const counter = incrementCounter(parsed.data.field, parsed.data.by);
     return reply.send({ status: 'incremented', counter });
+  });
+
+  // === Knowledge base (free-text) ===
+
+  app.get('/learned/knowledge', async () => {
+    const content = getKnowledge();
+    return { content, length: content.length };
+  });
+
+  // Replace the entire knowledge file
+  app.post('/learned/knowledge', async (req, reply) => {
+    const body = req.body as any;
+    if (typeof body?.content !== 'string') {
+      return reply.code(400).send({ error: 'invalid_body', message: 'content (string) required' });
+    }
+    const content = setKnowledge(body.content);
+    audit({
+      action: 'admin_action',
+      reason: `knowledge_set (${content.length} bytes)`,
+      client_ip: req.ip,
+    });
+    return reply.send({ status: 'set', length: content.length });
+  });
+
+  // Append a section (replaces section if header exists)
+  const AppendKnowledgeSchema = z.object({
+    section: z.string().min(1).max(200),
+    content: z.string().max(50_000),
+  });
+
+  app.post('/learned/knowledge/append', async (req, reply) => {
+    const parsed = AppendKnowledgeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'invalid_body', details: parsed.error.flatten() });
+    }
+    const content = appendKnowledge(parsed.data.section, parsed.data.content);
+    audit({
+      action: 'admin_action',
+      reason: `knowledge_section_added: ${parsed.data.section}`,
+      client_ip: req.ip,
+    });
+    return reply.send({ status: 'appended', section: parsed.data.section, length: content.length });
   });
 
 }
