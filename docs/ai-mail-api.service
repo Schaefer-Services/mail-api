@@ -1,0 +1,24 @@
+[Unit]
+Description=AI-Mail-API (Fastify + imapflow)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/2026-06_ai-mail/api
+EnvironmentFile=/root/2026-06_ai-mail/api/.env
+ExecStart=/usr/bin/node /root/2026-06_ai-mail/api/dist/server.js
+Restart=on-failure
+RestartSec=5
+# Hardening
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectSystem=false
+# Logs
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ai-mail-api
+
+[Install]
+WantedBy=multi-user.target

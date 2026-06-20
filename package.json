@@ -1,0 +1,32 @@
+{
+  "name": "ai-mail-api",
+  "version": "1.0.0",
+  "description": "Strict Mail API for AI agent - read & move only",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc && cp src/db/schema.sql dist/db/schema.sql",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "dotenv": "^16.4.5",
+    "fastify": "^5.0.0",
+    "@fastify/static": "^8.0.0",
+    "@fastify/cookie": "^11.0.0",
+    "@fastify/view": "^11.0.0",
+    "eta": "^3.4.0",
+    "imapflow": "^1.0.164",
+    "mailparser": "^3.7.1",
+    "pino": "^9.5.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/mailparser": "^3.4.5",
+    "@types/node": "^22.7.4",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.2"
+  }
+}

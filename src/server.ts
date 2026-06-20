@@ -1,0 +1,117 @@
+/**
+ * AI-Mail-API server.
+ * Fastify + imapflow + better-sqlite3.
+ *
+ * Endpoints (all under /):
+ *   GET  /                                 Self-describing landing page (no auth)
+ *   GET  /health                           Liveness (no auth)
+ *   GET  /next                             Get next eligible mail (Bearer)
+ *   GET  /current                          Re-fetch currently locked mail (Bearer)
+ *   GET  /current/attachments/:index       Stream attachment (Bearer)
+ *   POST /move                             Move currently locked mail (Bearer)
+ *   POST /skip                             Skip & block currently locked mail (Bearer)
+ *   GET  /folders                          List AI.* folders (Bearer)
+ *   POST /folders                          Create new AI.* subfolder (Bearer)
+ *   POST /restructure-request              Submit rename/merge/delete request (Bearer)
+ *   GET  /audit                            Audit log (Bearer)
+ *
+ *   /admin/*                               Admin UI (cookie session)
+ */
+import 'dotenv/config';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import rootRoute from './routes/root.js';
+import healthRoute from './routes/health.js';
+import nextRoute from './routes/next.js';
+import moveSkipRoute from './routes/move_skip.js';
+import foldersRoute from './routes/folders_restructure_audit.js';
+import adminRoute from './admin/routes.js';
+
+import { requireApiToken } from './lib/auth.js';
+import { audit } from './lib/audit.js';
+import { autoReleaseExpiredLocks } from './lib/lock.js';
+import './db/index.js'; // init db on startup
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+const PORT = parseInt(process.env.PORT || '12700', 10);
+const HOST = process.env.HOST || '127.0.0.1';
+
+const app = Fastify({
+  logger: {
+    level: process.env.LOG_LEVEL || 'info',
+    transport: process.env.NODE_ENV === 'development'
+      ? { target: 'pino-pretty', options: { colorize: true } }
+      : undefined,
+  },
+  trustProxy: true,
+  bodyLimit: 1024 * 1024, // 1 MB JSON body limit
+});
+
+// Cookies (for admin session)
+app.register(cookie, { secret: process.env.COOKIE_SECRET || 'change-me-in-prod' });
+
+// Static files (admin assets if any)
+await app.register(fastifyStatic, {
+  root: resolve(__dirname, '../public'),
+  prefix: '/static/',
+  decorateReply: false,
+});
+
+// Hook: Bearer token auth for all /next, /current, /move, /skip, /folders, /restructure-request, /audit routes
+const PROTECTED_PREFIXES = ['/next', '/current', '/move', '/skip', '/folders', '/restructure-request', '/audit'];
+app.addHook('onRequest', async (req, reply) => {
+  for (const p of PROTECTED_PREFIXES) {
+    if (req.url === p || req.url.startsWith(p + '/') || req.url.startsWith(p + '?')) {
+      const ok = await requireApiToken(req, reply);
+      if (!ok) return;
+      return; // auth ok
+    }
+  }
+});
+
+// Public routes
+await app.register(rootRoute);
+await app.register(healthRoute);
+
+// Protected API routes
+await app.register(nextRoute);
+await app.register(moveSkipRoute);
+await app.register(foldersRoute);
+
+// Admin UI
+await app.register(adminRoute, { prefix: '/admin' });
+
+// Background job: auto-release expired locks every 30s
+setInterval(() => {
+  try {
+    const released = autoReleaseExpiredLocks();
+    if (released) {
+      audit({ action: 'lock_auto_release', uid: released.uid, folder: released.folder, reason: 'background_timer_expired' });
+      app.log.info({ uid: released.uid }, 'auto-released expired lock');
+    }
+  } catch (e: any) {
+    app.log.error({ err: e.message }, 'auto-release failed');
+  }
+}, 30_000);
+
+// Start
+app.listen({ host: HOST, port: PORT }).then(() => {
+  app.log.info(`AI-Mail-API listening on ${HOST}:${PORT}`);
+}).catch(err => {
+  app.log.error({ err }, 'failed to start');
+  process.exit(1);
+});
+
+// Graceful shutdown
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, async () => {
+    app.log.info({ sig }, 'shutting down');
+    await app.close();
+    process.exit(0);
+  });
+}
