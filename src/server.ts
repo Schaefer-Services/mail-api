@@ -15,6 +15,16 @@
  *   POST /restructure-request              Submit rename/merge/delete request (Bearer)
  *   GET  /audit                            Audit log (Bearer)
  *
+ *   GET  /learned                          List learned rules (Bearer)
+ *   POST /learned                          Add/update learned rule (Bearer)
+ *   DELETE /learned                        Delete learned rule (Bearer)
+ *   GET  /learned/spam-link-hosts          List spam link-host blacklist (Bearer)
+ *   POST /learned/spam-link-hosts          Add host to blacklist (Bearer)
+ *   DELETE /learned/spam-link-hosts/:host  Remove host from blacklist (Bearer)
+ *   GET  /learned/counter                  Get processing counter (Bearer)
+ *   POST /learned/counter                  Set counter (Bearer)
+ *   POST /learned/counter/increment        Increment counter field (Bearer)
+ *
  *   /admin/*                               Admin UI (cookie session)
  */
 import 'dotenv/config';
@@ -29,6 +39,7 @@ import healthRoute from './routes/health.js';
 import nextRoute from './routes/next.js';
 import moveSkipRoute from './routes/move_skip.js';
 import foldersRoute from './routes/folders_restructure_audit.js';
+import learnedRoute from './routes/learned.js';
 import adminRoute from './admin/routes.js';
 
 import { requireApiToken } from './lib/auth.js';
@@ -62,8 +73,12 @@ await app.register(fastifyStatic, {
   decorateReply: false,
 });
 
-// Hook: Bearer token auth for all /next, /current, /move, /skip, /folders, /restructure-request, /audit routes
-const PROTECTED_PREFIXES = ['/next', '/current', '/move', '/skip', '/folders', '/restructure-request', '/audit'];
+// Hook: Bearer token auth for all protected routes
+const PROTECTED_PREFIXES = [
+  '/next', '/current', '/move', '/skip', '/folders',
+  '/restructure-request', '/audit',
+  '/learned',
+];
 app.addHook('onRequest', async (req, reply) => {
   for (const p of PROTECTED_PREFIXES) {
     if (req.url === p || req.url.startsWith(p + '/') || req.url.startsWith(p + '?')) {
@@ -82,6 +97,7 @@ await app.register(healthRoute);
 await app.register(nextRoute);
 await app.register(moveSkipRoute);
 await app.register(foldersRoute);
+await app.register(learnedRoute);
 
 // Admin UI
 await app.register(adminRoute, { prefix: '/admin' });
