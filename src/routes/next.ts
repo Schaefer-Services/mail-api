@@ -12,29 +12,32 @@ export default async function (app: FastifyInstance) {
 
   // GET /next
   app.get('/next', async (req, reply) => {
-    // If a lock already exists -> return 409 + locked mail
+    // If a lock already exists -> return the SAME locked mail again (200 OK).
+    // This way, a client that crashed / lost state can just call /next again
+    // without waiting for the lock to expire. The mail only advances when
+    // /move or /skip is called.
     const existing = getCurrentLock();
     if (existing) {
-      // Check if expired
+      // If lock is expired, drop it and fall through to fetch next mail
       const now = Math.floor(Date.now() / 1000);
       if (existing.expires_at < now) {
         clearLock();
         audit({ action: 'lock_auto_release', uid: existing.uid, folder: existing.folder, reason: 'expired' });
       } else {
-        // Return the currently locked mail
+        // Re-fetch the currently locked mail and return it (200 OK, NOT 409)
         try {
           const msg = await fetchMessage(existing.folder, existing.uid);
-          audit({ action: 'read', uid: msg.uid, folder: msg.folder, client_ip: req.ip });
-          return reply.code(409).send({
-            error: 'lock_active',
-            message: 'Eine Mail ist bereits gelockt. Rufe /current auf oder schließe sie mit /move oder /skip ab.',
-            mail: { ...msg, locked_at: existing.locked_at, expires_at: existing.expires_at },
+          audit({ action: 'read', uid: msg.uid, folder: msg.folder, client_ip: req.ip, reason: 're-issued /next with active lock' });
+          return reply.send({
+            ...msg,
+            locked_at: existing.locked_at,
+            expires_at: existing.expires_at,
+            lock_reissued: true,
           });
         } catch (e: any) {
-          // Mail may have been moved externally; clear lock
+          // Mail may have been moved externally; clear lock and fetch next
           clearLock();
           audit({ action: 'lock_auto_release', uid: existing.uid, folder: existing.folder, reason: 'fetch_failed: ' + e.message });
-          // Fall through to fetch next
         }
       }
     }

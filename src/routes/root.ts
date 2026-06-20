@@ -69,11 +69,10 @@ dem Postfach <code>michael@schaefer.zone</code>. Es gelten strenge Regeln:
 
 <h3><span class="method GET">GET</span>&nbsp; /next</h3>
 <p>Holt die nächste berechtigte Mail (älter als 10h, nicht geblockt), lockt sie und liefert die <strong>vollständige Mail</strong> (Headers + Body) zurück.</p>
-<p><strong>Wenn bereits eine Mail gelockt ist:</strong> liefert <code>409 Conflict</code> plus die bereits gelockte Mail. <code>/next</code> gibt also <em>niemals</em> eine neue Mail heraus, solange die alte nicht per <code>/move</code> oder <code>/skip</code> abgearbeitet wurde.</p>
-<p class="muted">Der 5-Minuten-Auto-Release greift nur, falls der Agent abstürzt und weder move noch skip aufruft.</p>
-<pre><code>// 200 OK
+<p><strong>Wenn bereits eine Mail gelockt ist:</strong> liefert <code>200 OK</code> mit derselben bereits gelockten Mail zurück (zusätzlich Feld <code>"lock_reissued": true</code>). <code>/next</code> rückt also <em>niemals</em> vor, solange die alte Mail nicht per <code>/move</code> oder <code>/skip</code> abgearbeitet wurde. Ein abgestürzter Client kann somit einfach <code>/next</code> erneut aufrufen.</p>
+<p class="muted">Der 5-Minuten-Auto-Release greift nur, falls der Server selbst abstirbt oder der Client gar nicht mehr antwortet.</p>
+<pre><code>// 200 OK (neue Mail gelockt)
 {
-  "id": "87951",
   "uid": 87951,
   "uidvalidity": 1730000000,
   "folder": "INBOX",
@@ -92,15 +91,12 @@ dem Postfach <code>michael@schaefer.zone</code>. Es gelten strenge Regeln:
   "has_attachment": true,
   "flags": [],
   "locked_at": 1718880000,
-  "expires_at": 1718880300
+  "expires_at": 1718880300,
+  "lock_reissued": false
 }
 
-// 409 Conflict (lock bereits aktiv)
-{
-  "error": "lock_active",
-  "message": "Eine Mail ist bereits gelockt. Rufe /current auf oder schließe sie mit /move oder /skip ab.",
-  "mail": { ...gleiche Struktur wie oben... }
-}
+// 200 OK (Lock bereits aktiv – gleiche Mail erneut)
+{ ...gleiche Struktur..., "lock_reissued": true }
 
 // 404 Not Found
 { "error": "no_eligible_mail", "message": "Keine berechtigte Mail gefunden." }</code></pre>
@@ -197,7 +193,8 @@ dem Postfach <code>michael@schaefer.zone</code>. Es gelten strenge Regeln:
 curl -H "Authorization: Bearer $TOKEN" \\
      https://mail-api.schaefer.zone/next
 
-# 2. Falls 409: die bereits gelockte Mail anzeigen
+# 2. Falls lock_reissued=true (Lock war noch aktiv): dieselbe Mail erneut
+#    Einfach weiterarbeiten – kein Warten nötig.
 curl -H "Authorization: Bearer $TOKEN" \\
      https://mail-api.schaefer.zone/current
 
