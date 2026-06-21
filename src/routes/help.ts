@@ -283,11 +283,11 @@ const HELP_JSON = {
 };
 
 export default async function (app: FastifyInstance) {
-  app.get('/help', async (req, reply) => {
-    if (req.query.format === 'json') {
+  app.get('/help', async (req: any, reply) => {
+    if (req.query?.format === 'json') {
       return reply.send(HELP_JSON);
     }
-    if (req.query.format === 'text') {
+    if (req.query?.format === 'text') {
       return reply.type('text/plain').send(HELP_TEXT);
     }
     reply.type('text/html').send(HELP_HTML);
