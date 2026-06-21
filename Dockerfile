@@ -15,8 +15,8 @@ RUN npm run build
 RUN npm prune --production
 RUN mkdir -p /app/data
 
-COPY entrypoint.sh ./
-RUN chmod +x entrypoint.sh
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 VOLUME ["/app/data"]
 
