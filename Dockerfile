@@ -1,8 +1,8 @@
 FROM node:22-slim
 
-# Install git + build deps for better-sqlite3
+# Install git + ca-certificates + build deps for better-sqlite3
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git python3 make g++ \
+    git ca-certificates python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
