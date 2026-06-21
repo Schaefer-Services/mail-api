@@ -37,6 +37,7 @@ import { fileURLToPath } from 'node:url';
 
 import rootRoute from './routes/root.js';
 import healthRoute from './routes/health.js';
+import helpRoute from './routes/help.js';
 import nextRoute from './routes/next.js';
 import moveSkipRoute from './routes/move_skip.js';
 import foldersRoute from './routes/folders_restructure_audit.js';
@@ -100,6 +101,7 @@ app.addHook('onRequest', async (req, reply) => {
 // Public routes (no auth)
 await app.register(rootRoute);
 await app.register(healthRoute);
+await app.register(helpRoute);
 
 // Protected API routes
 await app.register(nextRoute);
